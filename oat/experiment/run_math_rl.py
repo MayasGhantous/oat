@@ -182,6 +182,17 @@ class ZeroMathArgs(PPOArgs):
     # Ablations.
     remove_std_bias: bool = False
     remove_len_bias: bool = False
+    # Asymmetric length-aware reward shaping.
+    # With L = response_len / generate_max_length in [0, 1]:
+    #   correct:   r = correct_reward   + len_bonus_correct    * (1 - L)
+    #   incorrect: r = incorrect_reward - len_penalty_incorrect * L
+    # Keep len_bonus_correct < len_penalty_incorrect so long *wrong* answers are
+    # punished harder than long *correct* answers are discouraged. Correct answers
+    # always score >= correct_reward > any incorrect reward, so correctness still
+    # dominates the ranking.
+    asym_len_reward: bool = False
+    len_bonus_correct: float = 0.1
+    len_penalty_incorrect: float = 0.5
     # Data mixer
     max_train: str = "999999"  # str separated by "," specifying the number of data.
 
@@ -303,6 +314,7 @@ class ZeroMathActor(PPOActor):
         no_eos = np.array(no_eos).reshape(len(prompts), -1)
         info["actor/no_eos_count"] = no_eos.sum()
 
+        shaping_correct, shaping_incorrect = [], []
         trajectory_data = []
         for i in range(len(candidates)):
             prompt = prompts[i]
@@ -312,6 +324,18 @@ class ZeroMathActor(PPOActor):
                 if no_eos[i][j]:
                     # Set zero reward for truncated outputs.
                     reward = 0
+                if self.args.asym_len_reward:
+                    # Truncated outputs count as incorrect with L = 1 (max penalty).
+                    norm_len = min(
+                        len(response_ids[i][j]) / self.args.generate_max_length, 1.0
+                    )
+                    if reward > self.args.incorrect_reward:
+                        bonus = self.args.len_bonus_correct * (1.0 - norm_len)
+                        shaping_correct.append(bonus)
+                    else:
+                        bonus = -self.args.len_penalty_incorrect * norm_len
+                        shaping_incorrect.append(bonus)
+                    reward += bonus
                 dense_rewards = [0] * len(response_ids[i][j])
                 dense_rewards[-1] = reward
                 trajectory_data.append(
@@ -326,6 +350,17 @@ class ZeroMathActor(PPOActor):
                         info=info,
                     )
                 )
+        if self.args.asym_len_reward:
+            # `info` is shared by reference with every TransitionData above.
+            info["actor/len_bonus_correct_mean"] = (
+                np.mean(shaping_correct) if shaping_correct else 0.0
+            )
+            info["actor/len_penalty_incorrect_mean"] = (
+                np.mean(shaping_incorrect) if shaping_incorrect else 0.0
+            )
+            info["actor/shaped_rewards"] = np.mean(
+                [t.rewards[-1] for t in trajectory_data]
+            )
         logging.info(f"actor finished data_len={len(trajectory_data)}")
         handle = self.ipc_client.serialize_ipc(trajectory_data)
         return handle
