@@ -23,7 +23,7 @@ export LD_LIBRARY_PATH=/root/.local/share/uv/python/cpython-3.10.22-linux-x86_64
 cd /workspace/oat
 python -m oat.experiment.run_math_rl \
   --critic_type drgrpo --gpus 1 --collocate --vllm_sleep --vllm_gpu_ratio 0.3 \
-  --enable_prefix_caching --gradient-checkpointing --flash-attn --bf16 --rnd-seed \
+  --enable_prefix_caching --gradient-checkpointing --flash-attn --bf16 --seed 42 \
   --zero-stage 2 --ref_offload --beta 0 \
   --learning_rate 0.000001 --lr_scheduler constant --num_ppo_epochs 1 \
   --oracle_type reward --oracle math \
